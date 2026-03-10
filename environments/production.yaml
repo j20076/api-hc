@@ -1,0 +1,111 @@
+## Production overrides for everai-api.
+## These values are applied on top of values.yaml to configure the chart
+## for a production environment with high availability, security, and monitoring.
+
+## Higher replica count for baseline availability before HPA kicks in.
+replicaCount: 3
+
+## Production-grade resource requests and limits.
+## Higher requests ensure pods are scheduled on nodes with sufficient capacity.
+## Higher limits allow bursting under load without OOM kills.
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 512Mi
+
+## Horizontal Pod Autoscaler — enabled in production to handle variable load.
+## Scales between 3 and 10 replicas based on CPU/memory utilization.
+## Conservative scale-down (300s window) prevents premature pod removal
+## after brief traffic dips.
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 75
+  targetMemoryUtilizationPercentage: 80
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 60
+
+## Pod Disruption Budget — enabled in production to guarantee availability
+## during voluntary disruptions (node drains, cluster upgrades).
+## minAvailable: 2 ensures the API always has capacity to serve traffic.
+pdb:
+  enabled: true
+  minAvailable: 2
+
+## Ingress with TLS and rate limiting for production.
+## cert-manager automatically provisions and renews TLS certificates via
+## Let's Encrypt. Rate limiting protects against abuse and DDoS.
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/rate-limit: "100"
+    nginx.ingress.kubernetes.io/rate-limit-window: "1m"
+  hosts:
+    - host: api.everai.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: everai-api-tls
+      hosts:
+        - api.everai.com
+
+## Monitoring — enabled in production for observability.
+## ServiceMonitor: Prometheus automatically discovers and scrapes the API.
+## PrometheusRule: deploys alerting rules (crash loops, error rate, CPU, HPA).
+## additionalLabels must match the Prometheus Operator's serviceMonitorSelector
+## (commonly "release: prometheus" for kube-prometheus-stack).
+monitoring:
+  serviceMonitor:
+    enabled: true
+    interval: 15s
+    scrapeTimeout: 10s
+    additionalLabels:
+      release: prometheus
+  prometheusRule:
+    enabled: true
+    additionalLabels:
+      release: prometheus
+
+## Topology spread: distribute pods evenly across availability zones.
+## DoNotSchedule ensures Kubernetes won't place all replicas in the same AZ,
+## protecting against single-zone failures.
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: DoNotSchedule
+    labelSelector:
+      matchLabels: {}  # Filled by template using selectorLabels
+
+## Pod anti-affinity: prefer scheduling on different nodes.
+## This is a soft rule (preferredDuringScheduling) so pods can still be placed
+## on the same node if no other nodes are available, avoiding scheduling failures.
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - everai-api
+          topologyKey: kubernetes.io/hostname

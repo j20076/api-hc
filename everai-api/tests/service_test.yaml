@@ -1,0 +1,34 @@
+suite: Service tests
+templates:
+  - templates/service.yaml
+release:
+  name: everai-api
+tests:
+  - it: should create a ClusterIP service by default
+    asserts:
+      - equal:
+          path: spec.type
+          value: ClusterIP
+
+  - it: should expose port 80 targeting port 8080
+    asserts:
+      - equal:
+          path: spec.ports[0].port
+          value: 80
+      - equal:
+          path: spec.ports[0].targetPort
+          value: 8080
+      - equal:
+          path: spec.ports[0].protocol
+          value: TCP
+      - equal:
+          path: spec.ports[0].name
+          value: http
+
+  - it: should use correct selector labels
+    asserts:
+      - isSubset:
+          path: spec.selector
+          content:
+            app.kubernetes.io/name: everai-api
+            app.kubernetes.io/instance: everai-api

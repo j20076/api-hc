@@ -1,0 +1,114 @@
+suite: Monitoring tests
+templates:
+  - templates/servicemonitor.yaml
+  - templates/prometheusrule.yaml
+release:
+  name: everai-api
+tests:
+  # --- ServiceMonitor ---
+  - it: should not render ServiceMonitor by default
+    template: templates/servicemonitor.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render ServiceMonitor when enabled
+    template: templates/servicemonitor.yaml
+    set:
+      monitoring.serviceMonitor.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ServiceMonitor
+
+  - it: should set ServiceMonitor interval and scrapeTimeout
+    template: templates/servicemonitor.yaml
+    set:
+      monitoring.serviceMonitor.enabled: true
+    asserts:
+      - equal:
+          path: spec.endpoints[0].interval
+          value: 30s
+      - equal:
+          path: spec.endpoints[0].scrapeTimeout
+          value: 10s
+      - equal:
+          path: spec.endpoints[0].path
+          value: /metrics
+      - equal:
+          path: spec.endpoints[0].port
+          value: http
+
+  - it: should set ServiceMonitor selector labels
+    template: templates/servicemonitor.yaml
+    set:
+      monitoring.serviceMonitor.enabled: true
+    asserts:
+      - isSubset:
+          path: spec.selector.matchLabels
+          content:
+            app.kubernetes.io/name: everai-api
+            app.kubernetes.io/instance: everai-api
+
+  - it: should inject ServiceMonitor additionalLabels
+    template: templates/servicemonitor.yaml
+    set:
+      monitoring.serviceMonitor.enabled: true
+      monitoring.serviceMonitor.additionalLabels:
+        release: prometheus
+    asserts:
+      - isSubset:
+          path: metadata.labels
+          content:
+            release: prometheus
+
+  # --- PrometheusRule ---
+  - it: should not render PrometheusRule by default
+    template: templates/prometheusrule.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render PrometheusRule when enabled
+    template: templates/prometheusrule.yaml
+    set:
+      monitoring.prometheusRule.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: PrometheusRule
+
+  - it: should contain all 5 alert rules
+    template: templates/prometheusrule.yaml
+    set:
+      monitoring.prometheusRule.enabled: true
+    asserts:
+      - equal:
+          path: spec.groups[0].rules[0].alert
+          value: PodCrashLooping
+      - equal:
+          path: spec.groups[0].rules[1].alert
+          value: PodNotReady
+      - equal:
+          path: spec.groups[0].rules[2].alert
+          value: HPAMaxedOut
+      - equal:
+          path: spec.groups[0].rules[3].alert
+          value: HighErrorRate
+      - equal:
+          path: spec.groups[0].rules[4].alert
+          value: HighCPUUsage
+
+  - it: should inject PrometheusRule additionalLabels
+    template: templates/prometheusrule.yaml
+    set:
+      monitoring.prometheusRule.enabled: true
+      monitoring.prometheusRule.additionalLabels:
+        release: prometheus
+    asserts:
+      - isSubset:
+          path: metadata.labels
+          content:
+            release: prometheus

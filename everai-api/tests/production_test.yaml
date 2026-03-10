@@ -1,0 +1,194 @@
+suite: Production values end-to-end tests
+release:
+  name: everai-api
+set:
+  # Production autoscaling
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 75
+    targetMemoryUtilizationPercentage: 80
+    behavior:
+      scaleDown:
+        stabilizationWindowSeconds: 300
+        policies:
+          - type: Pods
+            value: 1
+            periodSeconds: 60
+      scaleUp:
+        stabilizationWindowSeconds: 30
+        policies:
+          - type: Pods
+            value: 2
+            periodSeconds: 60
+  # Production PDB
+  pdb:
+    enabled: true
+    minAvailable: 2
+  # Production resources
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 512Mi
+  # Production ingress
+  ingress:
+    enabled: true
+    className: nginx
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+      nginx.ingress.kubernetes.io/rate-limit: "100"
+      nginx.ingress.kubernetes.io/rate-limit-window: "1m"
+    hosts:
+      - host: api.everai.com
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - secretName: everai-api-tls
+        hosts:
+          - api.everai.com
+  # Production monitoring
+  monitoring:
+    serviceMonitor:
+      enabled: true
+      interval: 15s
+      scrapeTimeout: 10s
+      path: /metrics
+      additionalLabels:
+        release: prometheus
+    prometheusRule:
+      enabled: true
+      additionalLabels:
+        release: prometheus
+  # Production topology spread
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels: {}
+  # Production affinity
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchExpressions:
+                - key: app.kubernetes.io/name
+                  operator: In
+                  values:
+                    - everai-api
+            topologyKey: kubernetes.io/hostname
+tests:
+  # --- HPA ---
+  - it: should enable HPA with production scaling
+    template: templates/hpa.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.minReplicas
+          value: 3
+      - equal:
+          path: spec.maxReplicas
+          value: 10
+
+  # --- PDB ---
+  - it: should enable PDB with minAvailable 2
+    template: templates/pdb.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.minAvailable
+          value: 2
+
+  # --- Deployment ---
+  - it: should not set replicas when HPA is enabled
+    template: templates/deployment.yaml
+    asserts:
+      - isNull:
+          path: spec.replicas
+
+  - it: should set production resources
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+
+  - it: should have topology spread constraints
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints[0].topologyKey
+          value: topology.kubernetes.io/zone
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints[0].whenUnsatisfiable
+          value: DoNotSchedule
+
+  - it: should have pod anti-affinity
+    template: templates/deployment.yaml
+    asserts:
+      - isNotNull:
+          path: spec.template.spec.affinity.podAntiAffinity
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].weight
+          value: 100
+
+  # --- Ingress ---
+  - it: should configure TLS in production
+    template: templates/ingress.yaml
+    asserts:
+      - equal:
+          path: spec.tls[0].secretName
+          value: everai-api-tls
+      - contains:
+          path: spec.tls[0].hosts
+          content: "api.everai.com"
+
+  - it: should have cert-manager and rate-limit annotations
+    template: templates/ingress.yaml
+    asserts:
+      - isSubset:
+          path: metadata.annotations
+          content:
+            cert-manager.io/cluster-issuer: letsencrypt-prod
+            nginx.ingress.kubernetes.io/rate-limit: "100"
+            nginx.ingress.kubernetes.io/rate-limit-window: "1m"
+
+  # --- ServiceMonitor ---
+  - it: should enable ServiceMonitor with release label
+    template: templates/servicemonitor.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isSubset:
+          path: metadata.labels
+          content:
+            release: prometheus
+      - equal:
+          path: spec.endpoints[0].interval
+          value: 15s
+
+  # --- PrometheusRule ---
+  - it: should enable PrometheusRule with release label
+    template: templates/prometheusrule.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isSubset:
+          path: metadata.labels
+          content:
+            release: prometheus

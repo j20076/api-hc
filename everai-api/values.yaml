@@ -1,0 +1,235 @@
+## Default values for everai-api (non-production)
+
+replicaCount: 2
+
+image:
+  repository: everai/api
+  pullPolicy: IfNotPresent
+  # Tag defaults to the chart's appVersion (Chart.yaml) when left empty.
+  # Override this to pin a specific image version.
+  tag: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+## Environment variables injected into the container.
+## All key-value pairs defined here become container env vars in the Deployment.
+## The application requires LISTEN_HOST and LISTEN_PORT to start correctly.
+env:
+  LISTEN_HOST: "0.0.0.0"
+  LISTEN_PORT: "8080"
+
+## Service account configuration.
+## automount is set to false for security: prevents the Kubernetes API token
+## from being mounted into pods, mitigating credential theft if the pod is compromised.
+serviceAccount:
+  create: true
+  automount: false
+  annotations: {}
+  name: ""
+
+## Pod-level security context.
+## UID/GID 65534 corresponds to the "nobody" user on most Linux systems,
+## ensuring the process runs with minimal privileges.
+## seccompProfile restricts the set of syscalls available to the container.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65534
+  runAsGroup: 65534
+  fsGroup: 65534
+  seccompProfile:
+    type: RuntimeDefault
+
+## Container-level security context.
+## Dropping ALL Linux capabilities removes every privileged kernel operation
+## (e.g., NET_RAW, SYS_ADMIN). readOnlyRootFilesystem prevents writes to the
+## container filesystem, blocking binary planting and config tampering attacks.
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+## Service configuration.
+## The service listens on port 80 (standard HTTP) and forwards to targetPort,
+## which must match the LISTEN_PORT env var configured above.
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+## Ingress configuration.
+## className determines which Ingress controller handles this resource
+## (e.g., "nginx", "traefik", "haproxy"). Annotations can configure TLS,
+## rate limiting, and other controller-specific features.
+ingress:
+  enabled: true
+  className: nginx
+  annotations: {}
+  hosts:
+    - host: api.everai.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+## Resource requests and limits.
+## Requests are guaranteed resources the scheduler uses for placement decisions.
+## Limits are hard ceilings — exceeding memory limits triggers OOM kills,
+## exceeding CPU limits causes throttling.
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+## Horizontal Pod Autoscaler.
+## Behavior policies control scaling velocity to prevent flapping:
+## - scaleDown: 300s stabilization window waits before removing pods,
+##   confirming the load decrease is sustained (removes 1 pod per 60s).
+## - scaleUp: 30s stabilization window allows fast reaction to traffic spikes
+##   (adds up to 2 pods per 60s).
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 75
+  targetMemoryUtilizationPercentage: 80
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 60
+
+## Pod Disruption Budget.
+## minAvailable ensures at least this many pods remain running during voluntary
+## disruptions (node drains, cluster upgrades). Set to 1 for non-prod (basic
+## protection) and higher in production for true HA.
+pdb:
+  enabled: false
+  minAvailable: 1
+
+## Network Policy.
+## When enabled, restricts pod network access: ingress is limited to the
+## container port, egress allows only DNS (UDP/TCP port 53) by default.
+## Use extraEgressRules to grant access to external services (databases, APIs).
+networkPolicy:
+  enabled: true
+  extraEgressRules: []
+  # Example: allow traffic to a database
+  # extraEgressRules:
+  #   - to:
+  #       - namespaceSelector:
+  #           matchLabels:
+  #             kubernetes.io/metadata.name: database
+  #     ports:
+  #       - protocol: TCP
+  #         port: 5432
+
+## Health check configuration.
+## Three probes work together to manage pod lifecycle:
+## - startup: gives the app time to initialize without being killed prematurely
+##   (2s period × 30 failures = 60s max startup time).
+## - readiness: controls Service endpoint membership — failing pods stop
+##   receiving traffic but are not restarted.
+## - liveness: detects deadlocked processes — failing pods are restarted
+##   by the kubelet after consecutive failures.
+## All probes hit the same endpoint on the port defined by LISTEN_PORT.
+healthCheck:
+  path: /health
+  liveness:
+    initialDelaySeconds: 10
+    periodSeconds: 15
+    timeoutSeconds: 3
+    failureThreshold: 3
+    successThreshold: 1
+  readiness:
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+    successThreshold: 1
+  startup:
+    periodSeconds: 2
+    failureThreshold: 30
+    timeoutSeconds: 3
+
+## Deployment strategy.
+## maxUnavailable: 0 ensures zero-downtime rolling updates — Kubernetes will
+## always bring up a new pod (maxSurge: 1) before terminating an old one.
+## This guarantees capacity is never reduced during deployments.
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+
+## Topology spread constraints.
+## Used in production to distribute pods evenly across availability zones,
+## preventing a single AZ failure from taking down all replicas.
+topologySpreadConstraints: []
+
+## Pod affinity rules.
+## Used in production for pod anti-affinity to prefer scheduling on different
+## nodes, improving fault tolerance.
+affinity: {}
+
+## Node selector
+nodeSelector: {}
+
+## Tolerations
+tolerations: []
+
+## Pod annotations
+podAnnotations: {}
+
+## Pod labels
+podLabels: {}
+
+## HTTPRoute (Gateway API) — alternative to Ingress.
+## Gateway API is the successor to the Ingress API, offering richer routing
+## capabilities (header matching, traffic splitting, etc.). Enable this instead
+## of Ingress if your cluster uses a Gateway controller (e.g., Envoy Gateway,
+## Istio, Cilium). parentRefs must point to an existing Gateway resource.
+httpRoute:
+  enabled: false
+  annotations: {}
+  parentRefs:
+    - name: main-gateway
+      namespace: gateway-system
+  hostnames:
+    - api.everai.local
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+
+## Monitoring (Prometheus Operator CRDs).
+## ServiceMonitor: tells Prometheus how to discover and scrape this service.
+##   It creates a scrape target automatically — no manual Prometheus config needed.
+## PrometheusRule: deploys alerting rules directly into Prometheus.
+##   Includes alerts for crash loops, pod readiness, HPA saturation, error rates,
+##   and high CPU usage. Both require the Prometheus Operator to be installed.
+monitoring:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    path: /metrics
+    additionalLabels: {}
+  prometheusRule:
+    enabled: false
+    additionalLabels: {}

@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: "{{ include "everai-api.fullname" . }}-test-connection"
+  labels:
+    {{- include "everai-api.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+spec:
+  containers:
+    - name: wget
+      image: busybox:1.36
+      command: ['wget']
+      args: ['{{ include "everai-api.fullname" . }}:{{ .Values.service.port }}{{ .Values.healthCheck.path }}', '--timeout=5', '-O', '/dev/null']
+  restartPolicy: Never

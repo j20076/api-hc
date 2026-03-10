@@ -1,0 +1,29 @@
+Thank you for installing {{ include "everai-api.fullname" . }}!
+
+1. Get the application URL:
+{{- if .Values.ingress.enabled }}
+{{- range $host := .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host.host }}
+{{- end }}
+{{- else }}
+  export POD_NAME=$(kubectl get pods --namespace {{ .Release.Namespace }} -l "{{ include "everai-api.selectorLabels" . | replace ": " "=" | replace "\n" "," }}" -o jsonpath="{.items[0].metadata.name}")
+  kubectl --namespace {{ .Release.Namespace }} port-forward $POD_NAME 8080:{{ .Values.service.targetPort }}
+  echo "Visit http://127.0.0.1:8080 to use the API"
+{{- end }}
+
+2. Check the health of the API:
+  kubectl get pods --namespace {{ .Release.Namespace }} -l "{{ include "everai-api.selectorLabels" . | replace ": " "=" | replace "\n" "," }}"
+
+3. Run the Helm tests:
+  helm test {{ .Release.Name }} --namespace {{ .Release.Namespace }}
+
+{{- if .Values.autoscaling.enabled }}
+
+4. Autoscaling is ENABLED (min: {{ .Values.autoscaling.minReplicas }}, max: {{ .Values.autoscaling.maxReplicas }})
+   Check HPA status: kubectl get hpa {{ include "everai-api.fullname" . }} --namespace {{ .Release.Namespace }}
+{{- end }}
+
+{{- if .Values.monitoring.serviceMonitor.enabled }}
+
+5. ServiceMonitor is ENABLED — Prometheus will scrape metrics from {{ .Values.monitoring.serviceMonitor.path }}
+{{- end }}

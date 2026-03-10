@@ -1,0 +1,77 @@
+suite: Ingress tests
+templates:
+  - templates/ingress.yaml
+release:
+  name: everai-api
+tests:
+  - it: should render when ingress is enabled (default)
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: Ingress
+
+  - it: should not render when ingress is disabled
+    set:
+      ingress.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should set ingressClassName to nginx
+    asserts:
+      - equal:
+          path: spec.ingressClassName
+          value: nginx
+
+  - it: should configure host and path
+    asserts:
+      - equal:
+          path: spec.rules[0].host
+          value: "api.everai.local"
+      - equal:
+          path: spec.rules[0].http.paths[0].path
+          value: /
+      - equal:
+          path: spec.rules[0].http.paths[0].pathType
+          value: Prefix
+
+  - it: should not have TLS by default
+    asserts:
+      - isNull:
+          path: spec.tls
+
+  - it: should configure TLS when provided
+    set:
+      ingress.tls:
+        - secretName: everai-api-tls
+          hosts:
+            - api.everai.com
+    asserts:
+      - equal:
+          path: spec.tls[0].secretName
+          value: everai-api-tls
+      - contains:
+          path: spec.tls[0].hosts
+          content: "api.everai.com"
+
+  - it: should inject annotations when provided
+    set:
+      ingress.annotations:
+        cert-manager.io/cluster-issuer: letsencrypt-prod
+        nginx.ingress.kubernetes.io/rate-limit: "100"
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            cert-manager.io/cluster-issuer: letsencrypt-prod
+            nginx.ingress.kubernetes.io/rate-limit: "100"
+
+  - it: should set backend service port to 80
+    asserts:
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service.port.number
+          value: 80
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service.name
+          value: everai-api

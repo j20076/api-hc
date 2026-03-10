@@ -1,0 +1,59 @@
+{{- if .Values.monitoring.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "everai-api.fullname" . }}
+  labels:
+    {{- include "everai-api.labels" . | nindent 4 }}
+    {{- with .Values.monitoring.prometheusRule.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: {{ include "everai-api.fullname" . }}.rules
+      rules:
+        - alert: PodCrashLooping
+          expr: rate(kube_pod_container_status_restarts_total{namespace="{{ .Release.Namespace }}", pod=~"{{ include "everai-api.fullname" . }}.*"}[5m]) > 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Pod {{ "{{" }} $labels.pod {{ "}}" }} is crash looping"
+            description: "Pod {{ "{{" }} $labels.pod {{ "}}" }} in namespace {{ "{{" }} $labels.namespace {{ "}}" }} is restarting frequently."
+
+        - alert: PodNotReady
+          expr: kube_pod_status_ready{namespace="{{ .Release.Namespace }}", pod=~"{{ include "everai-api.fullname" . }}.*", condition="true"} == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pod {{ "{{" }} $labels.pod {{ "}}" }} is not ready"
+            description: "Pod {{ "{{" }} $labels.pod {{ "}}" }} has been in a non-ready state for more than 5 minutes."
+
+        - alert: HPAMaxedOut
+          expr: kube_horizontalpodautoscaler_status_current_replicas{namespace="{{ .Release.Namespace }}", horizontalpodautoscaler="{{ include "everai-api.fullname" . }}"} == kube_horizontalpodautoscaler_spec_max_replicas{namespace="{{ .Release.Namespace }}", horizontalpodautoscaler="{{ include "everai-api.fullname" . }}"}
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "HPA {{ "{{" }} $labels.horizontalpodautoscaler {{ "}}" }} is at max replicas"
+            description: "HPA has been running at maximum capacity for more than 10 minutes. Consider increasing maxReplicas."
+
+        - alert: HighErrorRate
+          expr: sum(rate(http_requests_total{namespace="{{ .Release.Namespace }}", pod=~"{{ include "everai-api.fullname" . }}.*", code=~"5.."}[5m])) / sum(rate(http_requests_total{namespace="{{ .Release.Namespace }}", pod=~"{{ include "everai-api.fullname" . }}.*"}[5m])) > 0.05
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "High error rate detected"
+            description: "More than 5% of requests are returning 5xx errors."
+
+        - alert: HighCPUUsage
+          expr: avg(rate(container_cpu_usage_seconds_total{namespace="{{ .Release.Namespace }}", pod=~"{{ include "everai-api.fullname" . }}.*"}[5m])) > 0.8
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High CPU usage detected"
+            description: "Average CPU usage is above 80% for more than 10 minutes."
+{{- end }}

@@ -1,0 +1,52 @@
+suite: HTTPRoute tests
+templates:
+  - templates/httproute.yaml
+release:
+  name: everai-api
+tests:
+  - it: should not render by default
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render when enabled
+    set:
+      httpRoute.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: HTTPRoute
+
+  - it: should set parentRefs
+    set:
+      httpRoute.enabled: true
+    asserts:
+      - equal:
+          path: spec.parentRefs[0].name
+          value: main-gateway
+      - equal:
+          path: spec.parentRefs[0].namespace
+          value: gateway-system
+
+  - it: should set hostnames
+    set:
+      httpRoute.enabled: true
+    asserts:
+      - equal:
+          path: spec.hostnames[0]
+          value: api.everai.local
+
+  - it: should set backendRefs with service name and port
+    set:
+      httpRoute.enabled: true
+    asserts:
+      - equal:
+          path: spec.rules[0].backendRefs[0].name
+          value: everai-api
+      - equal:
+          path: spec.rules[0].backendRefs[0].port
+          value: 80
+      - equal:
+          path: spec.rules[0].backendRefs[0].weight
+          value: 1

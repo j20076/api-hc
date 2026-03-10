@@ -1,0 +1,47 @@
+name: Lint and Test Chart
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'everai-api/**'
+      - 'environments/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'everai-api/**'
+      - 'environments/**'
+
+jobs:
+  lint-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.14.0
+
+      - name: Helm lint (default values)
+        run: helm lint ./everai-api
+
+      - name: Helm lint (production values)
+        run: helm lint ./everai-api -f environments/production.yaml
+
+      - name: Template (default values)
+        run: helm template test ./everai-api > /tmp/default.yaml
+
+      - name: Template (production values)
+        run: helm template test ./everai-api -f environments/production.yaml > /tmp/production.yaml
+
+      - name: Install kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.4/kubeconform-linux-amd64.tar.gz | tar xz -C /usr/local/bin
+
+      - name: Validate templates (default)
+        run: helm template test ./everai-api | kubeconform -strict -summary -skip ServiceMonitor,PrometheusRule
+
+      - name: Validate templates (production)
+        run: helm template test ./everai-api -f environments/production.yaml | kubeconform -strict -summary -skip ServiceMonitor,PrometheusRule
